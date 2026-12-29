@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pelacak GPS</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { padding: 12px 16px; background: #14323f; color: #fff; }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  #status { font-size: 14px; }
+  #map { flex: 1; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  #tema { padding: 8px 12px; border: 1px solid #ffffff66; border-radius: 6px;
+          background: transparent; color: #fff; font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+  body.gelap header { background: #15181c; }
+  body.gelap #map { background: #1f1f1f; }
+  /* gaya gelap bawaan terlalu pekat: cerahkan agar jalan dan nama jalan terbaca */
+  body.gelap .maplibregl-canvas { filter: brightness(2.6); }
+  body.gelap .leaflet-bar a { background: #22272d; color: #eee; border-color: #3a4149; }
+  body.gelap .leaflet-control-attribution { background: #15181ccc; color: #bbb; }
+  body.gelap .leaflet-control-attribution a { color: #8ec5ff; }
+  #tombol { display: flex; gap: 8px; }
+  #keluar { padding: 8px 12px; border: 1px solid #ffffff66; border-radius: 6px;
+            background: transparent; color: #fff; font: inherit; font-size: 14px; cursor: pointer; }
+  [hidden] { display: none !important; }
+  #masuk { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 16px; background: #15181c; color: #eee; }
+  #masuk form { width: 100%; max-width: 320px; display: grid; gap: 12px; }
+  #masuk h2 { margin: 0; font-size: 20px; }
+  #masuk input[type=password] { width: 100%; box-sizing: border-box; padding: 12px; margin-top: 6px; font: inherit; font-size: 16px;
+            border: 1px solid #56606b; border-radius: 6px; background: #22272d; color: #fff; }
+  #masuk button { padding: 12px; border: 0; border-radius: 6px; background: #ff9f43; color: #15181c; font: inherit; font-weight: 600; cursor: pointer; }
+  #galat { color: #ff9b9b; min-height: 1.2em; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Pelacak GPS</h1>
+    <div id="status" role="status">Memuat data...</div>
+  </div>
+  <div id="tombol">
+    <button id="tema" type="button">Mode terang</button>
+    <button id="keluar" type="button">Keluar</button>
+  </div>
+</header>
+<div id="map"></div>
+<div id="masuk" hidden>
+  <form id="formMasuk">
+    <h2>Pelacak GPS</h2>
+    <label>Read API Key<input id="kunci" type="password" autocomplete="current-password" required></label>
+    <label><input id="ingat" type="checkbox"> Ingat di perangkat ini</label>
+    <button type="submit">Buka peta</button>
+    <div id="galat" role="alert"></div>
+  </form>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<script>
+// ====== UBAH BAGIAN INI ======
+const CHANNEL_ID = "3630339";
+// Read API Key tidak ditulis di sini; dimasukkan lewat form masuk
+const JUMLAH_TITIK = 200;   // panjang riwayat rute
+// =============================
+
+const statusEl = document.getElementById("status");
+const map = L.map("map").setView([-2.5, 118], 5).setMaxZoom(19);
+const GAYA = {
+  gelap: "https://tiles.openfreemap.org/styles/dark",
+  terang: "https://tiles.openfreemap.org/styles/liberty"
+};
+let tema = "gelap";  // tema awal
+try { if (localStorage.getItem("tema") === "terang") tema = "terang"; } catch (e) {}
+const latar = L.maplibreGL({ style: GAYA[tema] }).addTo(map);
+map.attributionControl.addAttribution(
+  'OpenFreeMap &copy; OpenMapTiles, data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
+
+const rute = L.polyline([], { color: "#d9480f", weight: 4 }).addTo(map);
+let penanda = null;
+
+function terapkanTema() {
+  const gelap = tema === "gelap";
+  document.body.classList.toggle("gelap", gelap);
+  document.getElementById("tema").textContent = gelap ? "Mode terang" : "Mode gelap";
+  rute.setStyle({ color: gelap ? "#ff9f43" : "#d9480f" });
+}
+document.getElementById("tema").addEventListener("click", () => {
+  tema = tema === "gelap" ? "terang" : "gelap";
+  try { localStorage.setItem("tema", tema); } catch (e) {}
+  latar.getMaplibreMap().setStyle(GAYA[tema]);
+  terapkanTema();
+});
+terapkanTema();
+
+let kunci = "";
+try { kunci = localStorage.getItem("kunci") || ""; } catch (e) {}
+
+function mintaKunci(pesan) {
+  kunci = "";
+  try { localStorage.removeItem("kunci"); } catch (e) {}
+  rute.setLatLngs([]);
+  if (penanda) { penanda.remove(); penanda = null; }
+  statusEl.textContent = "Belum masuk";
+  document.getElementById("galat").textContent = pesan || "";
+  document.getElementById("masuk").hidden = false;
+  document.getElementById("kunci").focus();
+}
+document.getElementById("formMasuk").addEventListener("submit", e => {
+  e.preventDefault();
+  kunci = document.getElementById("kunci").value.trim();
+  if (document.getElementById("ingat").checked) {
+    try { localStorage.setItem("kunci", kunci); } catch (e) {}
+  }
+  document.getElementById("kunci").value = "";
+  document.getElementById("masuk").hidden = true;
+  statusEl.textContent = "Memuat data...";
+  perbarui();
+});
+document.getElementById("keluar").addEventListener("click", () => mintaKunci());
+
+async function perbarui() {
+  if (!kunci) return;
+  const dipakai = kunci;
+  try {
+    const url = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json` +
+                `?api_key=${encodeURIComponent(kunci)}&results=${JUMLAH_TITIK}`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (kunci !== dipakai) return;  // sudah keluar saat menunggu
+    if ([400, 401, 403, 404].includes(res.status)) { mintaKunci("Read API Key salah atau tidak berlaku."); return; }
+    if (!res.ok) throw new Error("HTTP " + res.status + ", cek Channel ID dan Read API Key");
+    const data = await res.json();
+    if (kunci !== dipakai) return;
+    if (!data || !data.feeds) { mintaKunci("Read API Key salah atau tidak berlaku."); return; }
+
+    const titik = (data.feeds || [])
+      .map(f => ({ lat: parseFloat(f.field1), lng: parseFloat(f.field2), waktu: f.created_at }))
+      .filter(t => Number.isFinite(t.lat) && Number.isFinite(t.lng));
+    if (!titik.length) { statusEl.textContent = "Belum ada data lokasi."; return; }
+
+    const akhir = titik[titik.length - 1];
+    rute.setLatLngs(titik.map(t => [t.lat, t.lng]));
+    if (!penanda) {
+      penanda = L.marker([akhir.lat, akhir.lng]).addTo(map);
+      map.setView([akhir.lat, akhir.lng], 17);
+    } else {
+      penanda.setLatLng([akhir.lat, akhir.lng]);
+      map.panTo([akhir.lat, akhir.lng]);
+    }
+    statusEl.textContent = `${akhir.lat.toFixed(6)}, ${akhir.lng.toFixed(6)} | data terakhir: ` +
+                           new Date(akhir.waktu).toLocaleString("id-ID");
+  } catch (e) {
+    statusEl.textContent = "Gagal memuat: " + e.message;
+  }
+}
+
+if (kunci) perbarui(); else mintaKunci();
+setInterval(perbarui, 20000);
+</script>
+</body>
+</html>
